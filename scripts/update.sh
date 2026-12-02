@@ -38,6 +38,8 @@ die()   { error "$*"; exit 1; }
 
 ASSUME_YES=false
 HAS_TTY=false
+# Vazio = pergunta (default N) quando interativo; --syonet/--no-syonet forçam.
+SYONET_FLAG=""
 if { exec 3</dev/tty; } 2>/dev/null; then
   HAS_TTY=true
 fi
@@ -48,6 +50,43 @@ ask_yes() {
   $HAS_TTY || return 1
   read -r -u 3 -p "$(echo -e "${YELLOW}?${NC} ${prompt} [S/n] ")" ans || return 1
   [[ -z "${ans:-}" || "$ans" =~ ^[SsYy]$ ]]
+}
+
+ask_no() {
+  local prompt="$1" ans
+  $ASSUME_YES && return 1
+  $HAS_TTY || return 1
+  read -r -u 3 -p "$(echo -e "${YELLOW}?${NC} ${prompt} [s/N] ")" ans || return 1
+  [[ "${ans:-}" =~ ^[Ss]$ ]]
+}
+
+# Pergunta uma vez se quer o Syonet. Sem TTY ou com --yes, PRESERVA o estado
+# atual (não desliga quem já usa numa atualização automatizada).
+choose_syonet() {
+  if [[ -n "$SYONET_FLAG" ]]; then
+    return 0
+  fi
+  if $ASSUME_YES || ! $HAS_TTY; then
+    return 0
+  fi
+  if ask_no "Ativar Syonet? (s/N)"; then
+    SYONET_FLAG=--syonet
+  else
+    SYONET_FLAG=--no-syonet
+  fi
+}
+
+# Reaplica a configuração repassando a escolha do Syonet quando o init.sh
+# restaurado/atual suporta as flags.
+init_refresh() {
+  local -a extra=()
+  if grep -q -- '--syonet)' "$REPO_DIR/scripts/init.sh" 2>/dev/null; then
+    choose_syonet
+    if [[ -n "$SYONET_FLAG" ]]; then
+      extra+=("$SYONET_FLAG")
+    fi
+  fi
+  bash "$REPO_DIR/scripts/init.sh" --refresh "${extra[@]}"
 }
 
 report_overwrites() {
@@ -114,7 +153,9 @@ Opções:
   --rollback    Restaura o backup mais recente e sobe a stack.
   --force       Reextrai o bundle mesmo se o digest for o mesmo.
   --no-start    Não pergunta se deve subir a stack ao final.
-  --yes, -y     Responde "sim" às confirmações.
+  --yes, -y     Responde "sim" às confirmações (não altera o estado do Syonet).
+  --syonet      Ativa o serviço Syonet (sem perguntar).
+  --no-syonet   Desativa o serviço Syonet (sem perguntar).
   --help        Mostra esta ajuda.
 
 Variáveis opcionais:
@@ -137,6 +178,8 @@ while [[ $# -gt 0 ]]; do
     --force) FORCE=true ;;
     --no-start) START=false ;;
     --yes|-y) ASSUME_YES=true ;;
+    --syonet) SYONET_FLAG=--syonet ;;
+    --no-syonet) SYONET_FLAG=--no-syonet ;;
     -h|--help) usage; exit 0 ;;
     *) die "Opção desconhecida: $1" ;;
   esac
@@ -313,7 +356,7 @@ if $ROLLBACK; then
   # caso não chamamos um init interativo: as units existentes continuam
   # apontando para o mesmo diretório e o operador pode reaplicar à mão.
   if grep -q -- '--refresh)' "$REPO_DIR/scripts/init.sh" 2>/dev/null; then
-    if ! bash "$REPO_DIR/scripts/init.sh" --refresh; then
+    if ! init_refresh; then
       error "Falha ao reaplicar a configuração após o rollback."
       exit 1
     fi
@@ -372,7 +415,7 @@ else
   ok "Reaplicando a configuração sem extrair novamente."
 fi
 
-if ! bash "$REPO_DIR/scripts/init.sh" --refresh; then
+if ! init_refresh; then
   error "Falha ao reaplicar a configuração. Use 'sudo bash scripts/update.sh --rollback' se necessário."
   exit 1
 fi

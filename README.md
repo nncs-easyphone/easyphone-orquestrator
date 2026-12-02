@@ -420,6 +420,28 @@ O `init.sh` instala o timer na etapa **4/7** (pergunta com padrão sim). O
 `scripts/update.sh` chama `init.sh --refresh`, que instala/reinstala o timer
 automaticamente em instalações que ainda não o tinham.
 
+## Integração Syonet (opcional)
+
+O serviço `easyphone-syonet` (integração com o CRM Syonet) é **opcional** e fica
+atrás do profile `syonet` do Compose. A maioria das instalações não precisa dele.
+
+- O `init.sh` e o `update.sh` perguntam **`Ativar Syonet? (s/N)`** (padrão não).
+- A resposta é gravada em `COMPOSE_PROFILES` no `.env`:
+  - vazio = desativado (nem a imagem é baixada);
+  - `syonet` = migrations + serviço ativos.
+- Como o Compose lê `COMPOSE_PROFILES` do `.env`, **`docker compose pull` e
+  `docker compose restart --force-recreate` também respeitam** o estado, mesmo
+  rodados à mão.
+- Para ativar/desativar sem reinstalar:
+  ```bash
+  sudo bash init.sh          # pergunta e atualiza o profile
+  sudo bash update.sh        # pergunta antes de reaplicar (padrão não)
+  ```
+  Em automação (`--yes` ou sem TTY), o estado atual é preservado. Flags
+  `--syonet` / `--no-syonet` forçam a escolha.
+- Para remover um container que já estava ativo:
+  `docker compose --profile syonet down`.
+
 ## Comandos úteis
 
 Execute a partir de `/opt/easyphone-orquestrator`.

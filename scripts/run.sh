@@ -110,6 +110,34 @@ if [[ -z "${DNS_CHALLENGE_API_KEY:-}" ]]; then
   ok "API Key do DNS challenge gerada automaticamente."
 fi
 
+# Syonet é OPCIONAL: existe apenas quando COMPOSE_PROFILES contém "syonet".
+# O Compose lê a variável do .env (inclusive em pull/restart); exportar mantém
+# os comandos deste script coerentes com o mesmo estado.
+COMPOSE_PROFILES="${COMPOSE_PROFILES:-}"
+export COMPOSE_PROFILES
+SYONET_ACTIVE=false
+if printf '%s' "$COMPOSE_PROFILES" | tr ',' '\n' | grep -qx 'syonet'; then
+  SYONET_ACTIVE=true
+fi
+
+# A chave só é necessária quando o serviço está ativo.
+if $SYONET_ACTIVE && [[ -z "${EASYPHONE_SYONET_API_KEY:-}" ]]; then
+  if command -v openssl >/dev/null 2>&1; then
+    EASYPHONE_SYONET_API_KEY="$(openssl rand -hex 24)"
+  else
+    EASYPHONE_SYONET_API_KEY="$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+  fi
+
+  if grep -q '^EASYPHONE_SYONET_API_KEY=' "$ENV_FILE"; then
+    sed -i "s|^EASYPHONE_SYONET_API_KEY=.*|EASYPHONE_SYONET_API_KEY=${EASYPHONE_SYONET_API_KEY}|" "$ENV_FILE"
+  else
+    printf '\nEASYPHONE_SYONET_API_KEY=%s\n' "$EASYPHONE_SYONET_API_KEY" >> "$ENV_FILE"
+  fi
+
+  chmod 600 "$ENV_FILE" 2>/dev/null || true
+  ok "Integração Syonet ativa — API Key gerada automaticamente."
+fi
+
 if [[ -z "${ASTERISK_AMI_PASSWORD:-}" || "${ASTERISK_AMI_PASSWORD}" == "default-secret" ]]; then
   if command -v openssl >/dev/null 2>&1; then
     ASTERISK_AMI_PASSWORD="$(openssl rand -hex 24)"
@@ -141,6 +169,11 @@ if [[ "$USE_BUILD" == "true" ]]; then
   for build_context in ../easyphone-api ../easyphone-web ../easyphone-asterisk ../easyphone-backup; do
     [[ -d "$build_context" ]] || build_missing=true
   done
+  # O Syonet só é buildado quando o profile está ativo; fora dele a ausência do
+  # repositório irmão não pode derrubar o modo build.
+  if $SYONET_ACTIVE && [[ ! -d ../easyphone-syonet ]]; then
+    build_missing=true
+  fi
   if $build_missing; then
     warn "USE_BUILD=true, mas docker-compose.build.yml ou os repositórios irmãos não existem — usando as imagens do registry."
     USE_BUILD=false
@@ -161,6 +194,14 @@ compose() {
     docker compose "$@"
   fi
 }
+
+# Com o Syonet desligado (sem profile), limpa um container de uma ativação
+# anterior. `--profile syonet` força o alvo mesmo com o profile inativo; não
+# faz pull nem build.
+if ! $SYONET_ACTIVE; then
+  compose --profile syonet stop syonet syonet-migrations >/dev/null 2>&1 || true
+  compose --profile syonet rm -f syonet syonet-migrations >/dev/null 2>&1 || true
+fi
 
 # ─────────────────────────────────────────────────────────────────────
 #  ESTADO/LOGS DO BACKUP (bind mount em /app/states)
