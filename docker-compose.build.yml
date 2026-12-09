@@ -35,3 +35,13 @@ services:
     build:
       context: ../easyphone-backup
       dockerfile: Dockerfile
+
+  syonet-migrations:
+    build:
+      context: ../easyphone-syonet
+      dockerfile: Dockerfile
+
+  syonet:
+    build:
+      context: ../easyphone-syonet
+      dockerfile: Dockerfile

@@ -263,6 +263,87 @@ services:
       migrations:
         condition: service_completed_successfully
 
+  # ---------------------------------------------------------------------------
+  # Integração Syonet (CRM)
+  #
+  # Banco EXCLUSIVO (`syonet`) no mesmo PostgreSQL. O serviço não lê mais o
+  # banco da API: toda a comunicação é REST, autenticada pela chave
+  # EASYPHONE_SYONET_API_KEY nos dois sentidos.
+  #
+  # O database é criado automaticamente ANTES das migrations (o PostgreSQL não
+  # tem CREATE DATABASE IF NOT EXISTS): ensure-database.js → migrate deploy.
+  # ---------------------------------------------------------------------------
+  syonet-migrations:
+    image: ghcr.io/nncs-easyphone/easyphone-syonet:main
+    container_name: easyphone-syonet-migrations
+    # Serviço OPCIONAL: só entra no modelo do Compose quando o profile "syonet"
+    # está ativo (COMPOSE_PROFILES=syonet). Sem ele, pull/build/up/restart nem
+    # consideram esta imagem.
+    profiles: ["syonet"]
+    command: sh -c "node build/scripts/ensure-database.js && prisma migrate deploy"
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${SYONET_DB_NAME:-syonet}
+      DIRECT_DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${SYONET_DB_NAME:-syonet}
+      SYONET_DB_NAME: ${SYONET_DB_NAME:-syonet}
+      SYONET_DB_ADMIN_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+    networks:
+      - default
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  syonet:
+    image: ghcr.io/nncs-easyphone/easyphone-syonet:main
+    container_name: easyphone-syonet
+    # Serviço OPCIONAL: ativado apenas por COMPOSE_PROFILES=syonet.
+    profiles: ["syonet"]
+    restart: unless-stopped
+    stop_grace_period: 15s
+    logging: *default-logging
+    ports: []
+    networks:
+      - default
+      - traefik-public
+    environment:
+      TZ: UTC
+      NODE_ENV: ${NODE_ENV}
+      PORT: "3334"
+      JWT_SECRET: ${JWT_SECRET}
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${SYONET_DB_NAME:-syonet}
+      DIRECT_DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${SYONET_DB_NAME:-syonet}
+      PRISMA_LOGS_OFF: "true"
+      # Endereço INTERNO da API na rede Docker. Não configurar por .env.
+      EASYPHONE_API_URL: http://api:7002
+      # Opcional aqui: com o profile inativo a variável nem é necessária. Quando
+      # o serviço sobe, a validação de env do Syonet exige a chave (min 1).
+      EASYPHONE_SYONET_API_KEY: ${EASYPHONE_SYONET_API_KEY:-}
+      # Endereço PÚBLICO do servidor on-premise pelo qual o CRM alcança o
+      # Syonet (parâmetro `ip` do screen popup). NÃO é a URL API↔Syonet.
+      SYONET_PUBLIC_URL: ${SYONET_PUBLIC_URL}
+      SYONET_DB_NAME: ${SYONET_DB_NAME:-syonet}
+      SYONET_DB_ADMIN_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      SYONET_CONFIG_REFRESH_INTERVAL_MS: "60000"
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=easyphone-traefik-public"
+      - "traefik.http.routers.syonet.rule=Host(`syonet.${DOMAIN}`)"
+      - "traefik.http.routers.syonet.entrypoints=websecure"
+      - "traefik.http.routers.syonet.tls.certresolver=letsencrypt"
+      - "traefik.http.services.syonet.loadbalancer.server.port=3334"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3334/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      syonet-migrations:
+        condition: service_completed_successfully
+      api:
+        condition: service_started
+
   # Único container com acesso ao docker.sock. Expõe uma allowlist exata de
   # GETs em um socket Unix dentro de um volume; não tem rede, porta nem método
   # de escrita. O host-info conversa com este proxy, nunca com o socket real.
@@ -384,6 +465,11 @@ services:
       # Automação interna (`/internal/*`): o serviço de backup apresenta esta
       # chave para disparar a reconstrução dos arquivos do Asterisk após um restore.
       ASTERISK_SYNC_API_KEY: ${ASTERISK_SYNC_API_KEY}
+      # Integração Syonet: mesma chave usada pelo serviço easyphone-syonet nos
+      # dois sentidos. A URL abaixo é INTERNA (rede Docker), só para o push de
+      # config/eventos; não configurar por .env.
+      EASYPHONE_SYONET_API_KEY: ${EASYPHONE_SYONET_API_KEY:-}
+      SYONET_SERVICE_URL: http://syonet:3334
       HOST_INFO_PATH: /var/lib/easyphone/host-info/host-info.json
     labels:
       - "traefik.enable=true"

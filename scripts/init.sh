@@ -150,6 +150,32 @@ update_env() {
   chown_owner "$file"
 }
 
+# ── Profile opcional do Syonet ─────────────────────────────────────────
+# O Compose só considera os serviços `syonet*` quando o profile "syonet" está
+# ativo. Como `COMPOSE_PROFILES` é lida do próprio .env, `docker compose pull`
+# e `restart --force-recreate` respeitam o toggle mesmo rodados à mão.
+strip_syonet_from_profiles() {
+  local list="${1:-}" filtered
+  filtered="$(printf '%s' "$list" | tr ',' '\n' | awk 'NF && $0 != "syonet"')"
+  printf '%s' "${filtered//$'\n'/,}"
+}
+
+syonet_profile_active() {
+  printf '%s' "${COMPOSE_PROFILES:-}" | tr ',' '\n' | grep -qx 'syonet'
+}
+
+add_syonet_profile() {
+  local filtered
+  filtered="$(strip_syonet_from_profiles "${COMPOSE_PROFILES:-}")"
+  COMPOSE_PROFILES="${filtered:+$filtered,}syonet"
+  update_env "COMPOSE_PROFILES" "$COMPOSE_PROFILES" "$ENV_FILE"
+}
+
+remove_syonet_profile() {
+  COMPOSE_PROFILES="$(strip_syonet_from_profiles "${COMPOSE_PROFILES:-}")"
+  update_env "COMPOSE_PROFILES" "$COMPOSE_PROFILES" "$ENV_FILE"
+}
+
 # ─────────────────────────────────────────────────────────────────────
 #  DIRETÓRIO DO PROJETO E OWNERSHIP
 # ─────────────────────────────────────────────────────────────────────
@@ -222,6 +248,9 @@ REFRESH=false
 SKIP_DOCKER=false
 SKIP_REGISTRY_LOGIN=false
 ASSUME_YES=false
+# "yes"/"no" = força o estado do Syonet sem perguntar (usado pelo update.sh);
+# vazio = pergunta no modo interativo e preserva o atual no --refresh.
+SYONET_CHOICE=""
 
 usage() {
   cat <<'EOF'
@@ -235,6 +264,8 @@ Opções:
   --skip-registry-login   Não tenta autenticar no GHCR (o bootstrap já fez).
   --assume-yes, -y        Responde "sim" às etapas idempotentes; no --refresh,
                           força a instalação dos componentes ausentes.
+  --syonet                Ativa o serviço Syonet (COMPOSE_PROFILES=syonet).
+  --no-syonet             Desativa o serviço Syonet.
   -h, --help              Mostra esta ajuda.
 EOF
 }
@@ -245,6 +276,8 @@ while [[ $# -gt 0 ]]; do
     --skip-docker) SKIP_DOCKER=true ;;
     --skip-registry-login) SKIP_REGISTRY_LOGIN=true ;;
     --assume-yes|-y) ASSUME_YES=true ;;
+    --syonet) SYONET_CHOICE="yes" ;;
+    --no-syonet) SYONET_CHOICE="no" ;;
     -h|--help) usage; exit 0 ;;
     *)
       error "Opção desconhecida: $1"
@@ -502,6 +535,41 @@ if $CONFIG_ENABLED; then
     ok "API Key do DNS challenge mantida."
   fi
 
+  # ── Integração Syonet (CRM) ──
+  # Serviço OPCIONAL (profile "syonet"). Default NÃO: a maioria das instalações
+  # não usa o CRM Syonet e, desativado, nem a imagem é baixada.
+  # `SYONET_CHOICE` vem de --syonet/--no-syonet (update.sh).
+  box_start "Integração Syonet"
+  if [[ "$SYONET_CHOICE" == "yes" ]]; then
+    syonet_enabled=true
+  elif [[ "$SYONET_CHOICE" == "no" ]]; then
+    syonet_enabled=false
+  elif ask_no "Ativar Syonet? (s/N)"; then
+    syonet_enabled=true
+  else
+    syonet_enabled=false
+  fi
+
+  if $syonet_enabled; then
+    add_syonet_profile
+    ok "Integração Syonet ATIVADA (profile syonet)."
+
+    # Chave compartilhada API ↔ Syonet (só necessária quando ativado).
+    printf -v RANDOM_SYONET_KEY '%s' "$(gen_hex_secret 24)"
+    ask_secret "API Key da integração Syonet (compartilhada pela API e pelo serviço Syonet em x-api-key)" \
+      "$RANDOM_SYONET_KEY" EASYPHONE_SYONET_API_KEY
+    while ! is_safe_secret "$EASYPHONE_SYONET_API_KEY"; do
+      warn "Use apenas letras, números, ponto, hífen e underline."
+      ask_secret "API Key da integração Syonet (compartilhada pela API e pelo serviço Syonet em x-api-key)" \
+        "$RANDOM_SYONET_KEY" EASYPHONE_SYONET_API_KEY
+    done
+    update_env "EASYPHONE_SYONET_API_KEY" "$EASYPHONE_SYONET_API_KEY" "$ENV_FILE"
+  else
+    remove_syonet_profile
+    ok "Integração Syonet desativada (imagem e container não serão usados)."
+  fi
+  box_end
+
   # ── Coturn ──
   if ask_yes "Configurar variáveis do Coturn (STUN/TURN)?"; then
     box_start "Configuração Coturn"
@@ -609,6 +677,33 @@ if [[ -z "${DNS_CHALLENGE_API_KEY:-}" ]]; then
   printf -v DNS_CHALLENGE_API_KEY '%s' "$(gen_hex_secret 32)"
   update_env "DNS_CHALLENGE_API_KEY" "$DNS_CHALLENGE_API_KEY" "$ENV_FILE"
   ok "API Key do DNS challenge gerada automaticamente."
+fi
+
+# Syonet: o serviço é opcional e controlado pelo profile em COMPOSE_PROFILES.
+# No --refresh a seção interativa é pulada; aqui só aplicamos --syonet/--no-syonet
+# (quando o update.sh passou a escolha) ou PRESERVAMOS o estado atual. Sem essa
+# preservação, uma atualização automatizada desligaria quem já usa o Syonet.
+COMPOSE_PROFILES="${COMPOSE_PROFILES:-}"
+if [[ "$SYONET_CHOICE" == "yes" ]]; then
+  add_syonet_profile
+elif [[ "$SYONET_CHOICE" == "no" ]]; then
+  remove_syonet_profile
+elif ! grep -q '^COMPOSE_PROFILES=' "$ENV_FILE" 2>/dev/null; then
+  update_env "COMPOSE_PROFILES" "$COMPOSE_PROFILES" "$ENV_FILE"
+fi
+
+# A chave só é necessária quando o profile está ativo. Quando o serviço sobe, a
+# validação do Syonet exige a chave (min 1) — geramos aqui se faltar.
+if syonet_profile_active; then
+  if [[ -z "${EASYPHONE_SYONET_API_KEY:-}" ]]; then
+    printf -v EASYPHONE_SYONET_API_KEY '%s' "$(gen_hex_secret 24)"
+    update_env "EASYPHONE_SYONET_API_KEY" "$EASYPHONE_SYONET_API_KEY" "$ENV_FILE"
+    ok "Integração Syonet ativa — API Key gerada automaticamente."
+  else
+    ok "Integração Syonet ativa (API Key mantida)."
+  fi
+else
+  ok "Integração Syonet desativada."
 fi
 
 # Credencial AMI/ARI compartilhada: precisa existir antes do compose, inclusive
@@ -1037,6 +1132,9 @@ if docker compose version &>/dev/null; then
     ok "Pull das imagens será feito pelo run.sh/update.sh."
   elif ask_no "Fazer pull das imagens agora (docker compose pull)?"; then
     box_start "Pull das imagens Docker"
+    # O Compose lê COMPOSE_PROFILES do .env; exportar garante o mesmo valor no
+    # ambiente desta chamada. Sem o profile, o Syonet nem entra no pull.
+    export COMPOSE_PROFILES="${COMPOSE_PROFILES:-}"
     docker compose pull 2>&1 | tee -a "$LOGFILE"
     ok "Imagens baixadas."
     box_end
