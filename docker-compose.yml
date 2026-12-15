@@ -441,6 +441,10 @@ services:
       ASTERISK_AMI_USER: easyphone
       ASTERISK_AMI_PASSWORD: ${ASTERISK_AMI_PASSWORD:?execute init.sh ou scripts/run.sh para gerar}
       ASTERISK_ARI_APP: easyphone
+      # Credenciais TURN/STUN entregues autenticadas em /account/my-sip-credentials.
+      COTURN_HOST: pbx.${DOMAIN}
+      COTURN_USER: ${COTURN_USER:-easyphone}
+      COTURN_PASS: ${COTURN_PASS:-}
       PRISMA_LOGS_OFF: "true"
       DATA_SECRET_CRYPTOGRAPHY_KEY: ${DATA_SECRET_CRYPTOGRAPHY_KEY}
       FIREBASE_URL: ${FIREBASE_URL}
