@@ -40,7 +40,14 @@ ask_no() {
 SCRIPT_DIR="$(dirname "$(readlink -f "$0")")"
 REPO_DIR="$(dirname "$SCRIPT_DIR")"
 OWNER="${SUDO_USER:-}"
-chown_owner() { [[ -n "$OWNER" && "$(id -u)" -eq 0 ]] && chown "$OWNER" "$@" 2>/dev/null || true; }
+chown_owner() {
+  [[ "$(id -u)" -eq 0 ]] || return 0
+  if [[ -n "$OWNER" ]]; then
+    chown "$OWNER" "$@" 2>/dev/null || true
+  elif [[ -n "${SUDO_UID:-}" && -n "${SUDO_GID:-}" ]]; then
+    chown "${SUDO_UID}:${SUDO_GID}" "$@" 2>/dev/null || true
+  fi
+}
 
 # ─────────────────────────────────────────────────────────────────────
 #  SISTEMA DE LOGS — caixa emoldurada + arquivo
@@ -212,10 +219,10 @@ fi
 BACKUP_STATES_DIR="$REPO_DIR/states"
 mkdir -p "$BACKUP_STATES_DIR"
 if [[ "$(id -u)" -eq 0 ]]; then
-  chown 1001:1001 "$BACKUP_STATES_DIR"
-  ok "Pasta de estado/logs do backup: ${BACKUP_STATES_DIR} (dono 1001:1001)"
+  chown_owner "$BACKUP_STATES_DIR"
+  ok "Pasta de estado/logs do backup: ${BACKUP_STATES_DIR}"
 else
-  warn "Não é root: garanta que ${BACKUP_STATES_DIR} pertença a 1001:1001 (ou rode 'sudo bash scripts/run.sh')."
+  warn "Não é root: garanta que ${BACKUP_STATES_DIR} pertença ao dono do projeto (ou rode 'sudo bash scripts/run.sh')."
 fi
 
 # ─────────────────────────────────────────────────────────────────────

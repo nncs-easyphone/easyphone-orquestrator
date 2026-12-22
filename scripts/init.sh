@@ -185,7 +185,14 @@ cd "$REPO_DIR"
 OWNER="${SUDO_USER:-}"
 # chown_owner: arquivos criados por este script (que roda como root) passam a
 # pertencer ao usuário real do repositório, mantendo a pasta editável por ele.
-chown_owner() { [[ -n "$OWNER" && "$(id -u)" -eq 0 ]] && chown "$OWNER" "$@" 2>/dev/null || true; }
+chown_owner() {
+  [[ "$(id -u)" -eq 0 ]] || return 0
+  if [[ -n "$OWNER" ]]; then
+    chown "$OWNER" "$@" 2>/dev/null || true
+  elif [[ -n "${SUDO_UID:-}" && -n "${SUDO_GID:-}" ]]; then
+    chown "${SUDO_UID}:${SUDO_GID}" "$@" 2>/dev/null || true
+  fi
+}
 
 # backup_env <arquivo>: guarda uma cópia do .env na raiz do projeto com
 # timestamp (env-HH-MM-SS-DD-MM-YY.bkp), para rollback. Retenção total.
@@ -663,6 +670,7 @@ fi
 # ao dono, inclusive em instalações antigas que ficaram com 644.
 if [[ -f "$ENV_FILE" ]]; then
   chmod 600 "$ENV_FILE" 2>/dev/null || true
+  chown_owner "$ENV_FILE"
 fi
 
 # Carrega .env para os steps seguintes (se existe) — sem executar o arquivo
@@ -767,8 +775,8 @@ box_end
 box_start "Estado do backup"
 BACKUP_STATES_DIR="${ROOT_DIR}/states"
 mkdir -p "$BACKUP_STATES_DIR"
-chown 1001:1001 "$BACKUP_STATES_DIR"
-ok "Pasta de estado/logs do backup: ${BACKUP_STATES_DIR} (dono 1001:1001)"
+chown_owner "$BACKUP_STATES_DIR"
+ok "Pasta de estado/logs do backup: ${BACKUP_STATES_DIR}"
 box_end
 
 divider

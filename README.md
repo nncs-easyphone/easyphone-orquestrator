@@ -125,7 +125,7 @@ Ao rodar o instalador em uma máquina já configurada, ele:
 - atualiza **no mesmo diretório**, sem mover arquivos nem parar a stack para copiar;
 - preserva `.env`, `env-*.bkp`, `.git`, `logs/`, `states/`, `safety/`, `data/`, `whitelist.conf`, `wss.yml`, `turnserver.conf`, `docker-compose.override.yml` e arquivos customizados;
 - sobrescreve apenas os arquivos entregues no bundle (o instalador informa quantos arquivos existentes serão sobrescritos);
-- cria um backup em `.backup/<data>-<versão>/bundle-before-update.tar.gz` com permissão root-only, incluindo `.env` e configs que podem ser regeneradas;
+- cria um backup em `.backup/<data>-<versão>/bundle-before-update.tar.gz` com permissão restrita (`700`/`600`, dono do operador), incluindo `.env` e configs que podem ser regeneradas;
 - se `.git` existir e houver alterações em arquivos versionados, lista os arquivos e pede confirmação (ou use `--force`);
 - roda `init.sh --refresh` no mesmo diretório; firewall, watcher e logo só são reaplicados se já estavam instalados (`sudo bash init.sh --refresh --assume-yes` força a instalação dos ausentes).
 
@@ -265,7 +265,7 @@ No EasyVoice, em Configurações: servidor `pbx.${DOMAIN}`, porta `443`, protoco
 | `docker-proxy/haproxy.cfg.template` | Allowlist exata do Docker: somente `GET /version`, `/containers/json`, `/containers/{id}/json` e `/images/json` |
 | `VERSION` | Versão do orquestrador enviada no relatório de monitoramento |
 | `.installed-image` | Digest da imagem bundle extraída (criado em tempo de execução; fora do Git) |
-| `.backup/` | Backups root-only (`700`/`600`) dos arquivos e configs antes de cada atualização (fora do Git) |
+| `.backup/` | Backups com permissão restrita (`700`/`600`, dono do operador) dos arquivos e configs antes de cada atualização (fora do Git) |
 | `doc/monitoramento.md` | Contrato do `system-report.json`, campos coletados e diagnóstico |
 
 ## Logo no terminal (opcional)
