@@ -24,6 +24,24 @@ BUNDLE_IMAGE="${EASYPHONE_BUNDLE_IMAGE:-${REGISTRY}/nncs-easyphone/easyphone-orq
 STATE_FILE="$REPO_DIR/.installed-image"
 BACKUP_ROOT="$REPO_DIR/.backup"
 
+# Dono dos arquivos do orquestrador: o do diretório atual quando não é root;
+# senão o usuário que chamou o sudo; senão o próprio diretório (root).
+resolve_target_owner() {
+  local uid gid
+  uid="$(stat -c '%u' "$REPO_DIR" 2>/dev/null || true)"
+  gid="$(stat -c '%g' "$REPO_DIR" 2>/dev/null || true)"
+  if [[ -n "$uid" && "$uid" != "0" ]]; then
+    printf '%s:%s' "$uid" "$gid"
+  elif [[ -n "${SUDO_UID:-}" && -n "${SUDO_GID:-}" ]]; then
+    printf '%s:%s' "$SUDO_UID" "$SUDO_GID"
+  elif [[ -n "$uid" && -n "$gid" ]]; then
+    printf '%s:%s' "$uid" "$gid"
+  else
+    printf '0:0'
+  fi
+}
+TARGET_OWNER="$(resolve_target_owner)"
+
 RED='\033[0;31m'
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
@@ -191,6 +209,8 @@ command -v docker &>/dev/null || die "Docker não encontrado."
 
 mkdir -p "$REPO_DIR/logs"
 LOG_FILE="$REPO_DIR/logs/update-$(date +%Y%m%d-%H%M%S).log"
+: > "$LOG_FILE"
+chown "$TARGET_OWNER" "$REPO_DIR/logs" "$LOG_FILE" 2>/dev/null || true
 exec > >(tee -a "$LOG_FILE") 2>&1
 
 info "Log: $LOG_FILE"
@@ -281,7 +301,7 @@ backup_current() {
   stamp="$(date +%Y%m%d-%H%M%S)"
   backup="$BACKUP_ROOT/${stamp}-$(current_version)"
   mkdir -p "$backup"
-  chown 0:0 "$BACKUP_ROOT" "$backup" 2>/dev/null || true
+  chown "$TARGET_OWNER" "$BACKUP_ROOT" "$backup" 2>/dev/null || true
   chmod 700 "$BACKUP_ROOT" "$backup"
   tar -C "$REPO_DIR" -czf "$backup/bundle-before-update.tar.gz" \
     --exclude=./logs \
@@ -293,11 +313,12 @@ backup_current() {
     --exclude=./node_modules \
     .
   chmod 600 "$backup/bundle-before-update.tar.gz"
+  chown "$TARGET_OWNER" "$backup/bundle-before-update.tar.gz" 2>/dev/null || true
   ok "Backup dos arquivos atuais: $backup/bundle-before-update.tar.gz"
 }
 
 extract_bundle() {
-  local tmp cid target_owner
+  local tmp cid dir_mode
   tmp="$(mktemp -d)"
   cid="$(docker create "$BUNDLE_IMAGE")"
 
@@ -311,15 +332,19 @@ extract_bundle() {
   [[ -f "$tmp/scripts/init.sh" && -f "$tmp/docker-compose.yml" && -f "$tmp/VERSION" ]] \
     || { rm -rf "$tmp"; die "Bundle inválido: arquivos obrigatórios não encontrados."; }
 
-  target_owner="$(stat -c '%u:%g' "$REPO_DIR" 2>/dev/null || echo '0:0')"
+  dir_mode="$(stat -c '%a' "$REPO_DIR" 2>/dev/null || echo '755')"
   report_overwrites "$tmp/manifest.txt"
 
   # Merge: sobrescreve os arquivos do bundle e preserva .env, logs, states,
   # safety, whitelist, .git e arquivos gerados (que não existem na imagem).
-  # O temp fica root-only; o dono do destino é restaurado só nos arquivos do
-  # manifest (evita expor o bundle em /tmp a um usuário não-root).
+  # O docker cp grava o bundle como root:root; normaliza o temp ANTES do cp -a
+  # para a extração não trazer arquivos e pastas como root.
+  chmod 755 "$tmp"
+  chown -R "$TARGET_OWNER" "$tmp" 2>/dev/null || true
   cp -a "$tmp/." "$REPO_DIR/"
-  restore_bundle_owner "$tmp/manifest.txt" "$target_owner"
+  chmod "$dir_mode" "$REPO_DIR" 2>/dev/null || true
+  chown "$TARGET_OWNER" "$REPO_DIR" 2>/dev/null || true
+  restore_bundle_owner "$tmp/manifest.txt" "$TARGET_OWNER"
   rm -rf "$tmp"
 
   chmod +x "$REPO_DIR"/*.sh "$REPO_DIR"/scripts/*.sh 2>/dev/null || true
@@ -342,6 +367,11 @@ restore_latest_backup() {
   done
 
   tar -C "$REPO_DIR" -xzf "$latest"
+  chown "$TARGET_OWNER" "$REPO_DIR" 2>/dev/null || true
+  tar -tzf "$latest" | while IFS= read -r rel; do
+    [[ -e "$REPO_DIR/$rel" || -L "$REPO_DIR/$rel" ]] || continue
+    chown -h "$TARGET_OWNER" "$REPO_DIR/$rel" 2>/dev/null || true
+  done
   chmod 600 "$REPO_DIR/.env" 2>/dev/null || true
   ok "Arquivos restaurados de $latest"
 }
@@ -409,7 +439,7 @@ if $NEED_EXTRACT; then
   extract_bundle
   printf '%s\n' "$NEW_DIGEST" > "$STATE_FILE"
   chmod 644 "$STATE_FILE"
-  chown "$(stat -c '%u:%g' "$REPO_DIR" 2>/dev/null || echo '0:0')" "$STATE_FILE" 2>/dev/null || true
+  chown "$TARGET_OWNER" "$STATE_FILE" 2>/dev/null || true
   ok "Bundle atualizado para ${NEW_VERSION:-desconhecida} (in-place)."
 else
   ok "Reaplicando a configuração sem extrair novamente."
