@@ -18,7 +18,7 @@ Esta stack é **on-premise, single-tenant e single-node**:
 - **Arquitetura:** x86_64
 - **Mínimo:** 2 vCPU, 4 GB RAM
 - **Acesso root** via `sudo`
-- **Domínio público** apontado para a VM. Três subdomínios precisam resolver para o IP da VM **antes** do primeiro `docker compose up` (o Traefik emite os certificados via desafio DNS-01/HTTPREQ):
+- **Domínio público** apontado para a VM. Três subdomínios precisam resolver para o IP da VM **antes** do primeiro `docker compose up` (o Traefik emite os certificados via ACME: DNS-01/HTTPREQ no modo padrão ou HTTP-01 quando `ACME_CHALLENGE=http`):
 
 | Subdomínio | Serviço |
 |---|---|
@@ -71,7 +71,7 @@ O script interativamente:
 
 | Etapa | O que faz |
 |---|---|
-| **0/7** | Configura o arquivo `.env` com perguntas sobre domínio, email Let's Encrypt, porta de gestão (SSH), Postgres, API, Coturn, Asterisk e Firebase |
+| **0/7** | Configura o arquivo `.env` com perguntas sobre domínio, email Let's Encrypt, tipo de validação ACME (`dns`/`http`), porta de gestão (SSH), Postgres, API, Coturn, Asterisk e Firebase |
 | **0b/7** | Gera `traefik/conf/wss.yml` e `coturn/turnserver.conf` a partir dos templates `.example`, substituindo domínio e credenciais do `.env` |
 | **1/7** | Instala Docker via `get.docker.com` e configura para iniciar no boot |
 | **2/7** | Autentica no ghcr.io (valida o token com um pull real) |
@@ -91,7 +91,10 @@ O script interativamente:
 >
 > **AMI/ARI:** o `init.sh`/`scripts/run.sh` gera `ASTERISK_AMI_PASSWORD` automaticamente no `.env`; a mesma credencial é renderizada em `manager.conf`/`ari.conf` e usada por seed/API.
 >
-> **DNS challenge:** o `init.sh`/`scripts/run.sh` gera `DNS_CHALLENGE_API_KEY` automaticamente no `.env`. O compose injeta a mesma chave na API e na URL `HTTPREQ_ENDPOINT` do Traefik; não há configuração em dois lugares.
+> **Validação ACME (Let's Encrypt):** `ACME_CHALLENGE` define o tipo de validação do Traefik:
+> `dns` (padrão) usa DNS-01 via HTTPREQ/Firebase, indicado para on-premise; `http` usa HTTP-01 pela porta 80, indicado para VPS pública com a porta 80 acessível. Instalações antigas sem a variável continuam em `dns`; `--refresh`/`update.sh` preservam o valor existente e só acrescentam `ACME_CHALLENGE=dns` quando ela não existe.
+>
+> **DNS challenge:** no modo `dns`, o `init.sh`/`scripts/run.sh` gera `DNS_CHALLENGE_API_KEY` automaticamente no `.env` (se ainda não existir) e o compose injeta a mesma chave na API e na URL `HTTPREQ_ENDPOINT` do Traefik; não há configuração em dois lugares. No modo `http`, a chave não é necessária nem gerada, mas a existente é preservada.
 
 > **Porta de gestão (SSH):** na etapa 0/7 o `init.sh` pergunta a porta de gestão (padrão `22`) e grava em `SSH_PORT` no `.env`. O firewall libera **apenas** essa porta — inclusive no boot (via `easyphone-firewall.service`). O script **não** altera o `sshd`: se você escolher uma porta diferente de 22, configure antes o `/etc/ssh/sshd_config.d/` (`Port <SSH_PORT>`, valide com `sshd -t && systemctl restart ssh`) ou você perderá o acesso. O `scripts/diagnose-firewall.sh` compara a porta liberada no firewall com a que o `sshd` escuta e avisa em caso de divergência.
 
@@ -757,10 +760,17 @@ sudo ss -tulpn | grep -E '5060|5038|8088|3478|5349'
 
 ### Certificado SSL não gerado
 
-O Traefik usa desafio DNS-01 via provider `httpreq` (a chave é gerada automaticamente e injetada na URL). Certifique-se de que:
+O Traefik emite os certificados conforme `ACME_CHALLENGE` no `.env`:
+- `dns` (padrão): desafio DNS-01 via provider `httpreq` (a chave é gerada automaticamente quando necessária e injetada na URL).
+- `http`: desafio HTTP-01 pela porta 80 (indicado para VPS pública; não depende de consultas DNS na porta 53).
+
+Certifique-se de que:
 1. O DNS de `app.exemplo.com`, `api.exemplo.com` e `pbx.exemplo.com` apontem para o IP da VM
-2. A porta 443 esteja liberada no firewall da VM e no provedor de nuvem
+2. A porta 443 esteja liberada no firewall da VM e no provedor de nuvem (no modo `http`, a porta 80 também precisa estar acessível pelo Let's Encrypt)
 3. O email `LETSENCRYPT_EMAIL` no `.env` esteja correto
+4. O tipo de validação seja adequado ao ambiente (em VPS pública com saída DNS na porta 53 bloqueada, use `ACME_CHALLENGE=http`)
+
+Para trocar o tipo de validação, ajuste `ACME_CHALLENGE` no `.env` e recrie o Traefik (`docker compose up -d traefik`).
 
 ### Ramal WebRTC não registra
 

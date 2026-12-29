@@ -7,6 +7,8 @@ Permitir que uma instalação **on-premise do EasyPhone** utilize HTTPS com um c
 
 A solução utiliza o **Traefik + Lego + HTTPREQ**, mantendo o gerenciamento do certificado dentro do Traefik.
 
+> **Modo de validação:** este guia descreve o modo padrão `ACME_CHALLENGE=dns` (DNS-01/HTTPREQ), necessário quando o servidor não tem porta 80 pública. Em VPS pública com a porta 80 acessível — e especialmente quando o provedor bloqueia saída DNS na porta 53 — use `ACME_CHALLENGE=http` (HTTP-01). Instalações antigas sem a variável continuam em `dns`.
+
 ### Arquitetura geral
 
 ```text

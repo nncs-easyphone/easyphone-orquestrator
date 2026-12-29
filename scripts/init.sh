@@ -361,6 +361,19 @@ if $CONFIG_ENABLED; then
   ask_value "Email para Let's Encrypt" "admin@exemplo.com" LETSENCRYPT_EMAIL
   update_env "LETSENCRYPT_EMAIL" "$LETSENCRYPT_EMAIL" "$ENV_FILE"
 
+  # Tipo de validação ACME: dns (DNS-01/HTTPREQ, padrão) ou http (HTTP-01).
+  # Instalações antigas sem a variável assumem dns, mantendo o comportamento.
+  ACME_CHALLENGE="${ACME_CHALLENGE:-dns}"
+  ask_value "Tipo de validação ACME (dns ou http)" "dns" ACME_CHALLENGE
+  ACME_CHALLENGE="${ACME_CHALLENGE,,}"
+  while [[ "$ACME_CHALLENGE" != "dns" && "$ACME_CHALLENGE" != "http" ]]; do
+    warn "Use 'dns' (DNS-01) ou 'http' (HTTP-01)."
+    ACME_CHALLENGE=""
+    ask_value "Tipo de validação ACME (dns ou http)" "dns" ACME_CHALLENGE
+    ACME_CHALLENGE="${ACME_CHALLENGE,,}"
+  done
+  update_env "ACME_CHALLENGE" "$ACME_CHALLENGE" "$ENV_FILE"
+
   box_end
 
   # ── DNS (Traefik) ──
@@ -534,12 +547,17 @@ if $CONFIG_ENABLED; then
 
   # ── DNS challenge (Traefik) ──
   # A mesma chave vai para a API (valida) e para a URL do Traefik (apresenta).
-  if [[ -z "${DNS_CHALLENGE_API_KEY:-}" ]]; then
-    printf -v DNS_CHALLENGE_API_KEY '%s' "$(gen_hex_secret 32)"
-    update_env "DNS_CHALLENGE_API_KEY" "$DNS_CHALLENGE_API_KEY" "$ENV_FILE"
-    ok "API Key do DNS challenge gerada automaticamente."
+  # Só é necessária no modo ACME_CHALLENGE=dns; em http é preservada se existir.
+  if [[ "$ACME_CHALLENGE" == "dns" ]]; then
+    if [[ -z "${DNS_CHALLENGE_API_KEY:-}" ]]; then
+      printf -v DNS_CHALLENGE_API_KEY '%s' "$(gen_hex_secret 32)"
+      update_env "DNS_CHALLENGE_API_KEY" "$DNS_CHALLENGE_API_KEY" "$ENV_FILE"
+      ok "API Key do DNS challenge gerada automaticamente."
+    else
+      ok "API Key do DNS challenge mantida."
+    fi
   else
-    ok "API Key do DNS challenge mantida."
+    ok "Validação ACME via HTTP-01 — DNS challenge não é necessário."
   fi
 
   # ── Integração Syonet (CRM) ──
@@ -678,10 +696,28 @@ if [[ -f "$ENV_FILE" ]]; then
   load_env_safe
 fi
 
-# A chave do DNS challenge é obrigatória no compose (${DNS_CHALLENGE_API_KEY:?}).
-# No modo refresh a configuração interativa é pulada, então garante aqui que
-# instalações antigas ou com o valor vazio continuem subindo.
-if [[ -z "${DNS_CHALLENGE_API_KEY:-}" ]]; then
+# Tipo de validação ACME do Traefik. Instalações antigas sem a variável
+# continuam no DNS-01 (comportamento anterior). O --refresh não sobrescreve
+# um valor existente; apenas acrescenta o padrão quando a chave está ausente
+# ou vazia (update_env altera somente a linha ACME_CHALLENGE e faz backup).
+ACME_CHALLENGE="${ACME_CHALLENGE:-dns}"
+case "$ACME_CHALLENGE" in
+  dns|http) ;;
+  *)
+    error "ACME_CHALLENGE inválido: '${ACME_CHALLENGE}' (use dns ou http)."
+    exit 1
+    ;;
+esac
+ACME_CURRENT="$(grep -E '^ACME_CHALLENGE=' "$ENV_FILE" 2>/dev/null | tail -1 | cut -d= -f2- || true)"
+if [[ -z "$ACME_CURRENT" ]]; then
+  update_env "ACME_CHALLENGE" "$ACME_CHALLENGE" "$ENV_FILE"
+  ok "ACME_CHALLENGE definido como ${ACME_CHALLENGE}."
+fi
+
+# A chave do DNS challenge só é necessária no modo DNS-01. No refresh a
+# configuração interativa é pulada, então garantimos aqui para instalações
+# antigas que ainda não a tenham. Em http, a chave existente é preservada.
+if [[ "$ACME_CHALLENGE" == "dns" && -z "${DNS_CHALLENGE_API_KEY:-}" ]]; then
   printf -v DNS_CHALLENGE_API_KEY '%s' "$(gen_hex_secret 32)"
   update_env "DNS_CHALLENGE_API_KEY" "$DNS_CHALLENGE_API_KEY" "$ENV_FILE"
   ok "API Key do DNS challenge gerada automaticamente."
