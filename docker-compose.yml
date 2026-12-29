@@ -19,6 +19,7 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - traefik_data:/etc/traefik
       - ./traefik/conf:/etc/traefik/conf:ro
+      - ./scripts/traefik-entrypoint.sh:/usr/local/bin/traefik-entrypoint.sh:ro
     extra_hosts:
       - "host.docker.internal:host-gateway"
     dns:
@@ -33,6 +34,7 @@ services:
       timeout: 5s
       retries: 5
       start_period: 10s
+    entrypoint: ["/bin/sh", "/usr/local/bin/traefik-entrypoint.sh"]
     command:
       - "--ping=true"
       - "--providers.docker=true"
@@ -42,13 +44,12 @@ services:
       - "--entrypoints.web.address=:80"
       - "--entrypoints.web.http.redirections.entrypoint.to=websecure"
       - "--entrypoints.websecure.address=:443"
-      - "--certificatesresolvers.letsencrypt.acme.dnschallenge=true"
-      - "--certificatesresolvers.letsencrypt.acme.dnschallenge.provider=httpreq"
       - "--certificatesresolvers.letsencrypt.acme.email=${LETSENCRYPT_EMAIL}"
       - "--certificatesresolvers.letsencrypt.acme.storage=/etc/traefik/acme.json"
-      - "--certificatesresolvers.letsencrypt.acme.dnschallenge.resolvers=8.8.8.8:53,1.1.1.1:53"
     environment:
-      - "HTTPREQ_ENDPOINT=http://api:7002/dns-challenge?apiKey=${DNS_CHALLENGE_API_KEY:?defina DNS_CHALLENGE_API_KEY}"
+      ACME_CHALLENGE: ${ACME_CHALLENGE:-dns}
+      DNS_CHALLENGE_API_KEY: ${DNS_CHALLENGE_API_KEY:-}
+      HTTPREQ_ENDPOINT: "http://api:7002/dns-challenge?apiKey=${DNS_CHALLENGE_API_KEY:-}"
     depends_on:
       api:
         condition: service_healthy
@@ -460,7 +461,7 @@ services:
       CHAT_API_URL: ${CHAT_API_URL:-}
       CHAT_API_KEY: ${CHAT_API_KEY:-}
       IVR_HEALTH_CHECK_API_KEY: ${IVR_HEALTH_CHECK_API_KEY}
-      DNS_CHALLENGE_API_KEY: ${DNS_CHALLENGE_API_KEY:?defina DNS_CHALLENGE_API_KEY}
+      DNS_CHALLENGE_API_KEY: ${DNS_CHALLENGE_API_KEY:-}
       # Automação interna (`/internal/*`): o serviço de backup apresenta esta
       # chave para disparar a reconstrução dos arquivos do Asterisk após um restore.
       ASTERISK_SYNC_API_KEY: ${ASTERISK_SYNC_API_KEY}

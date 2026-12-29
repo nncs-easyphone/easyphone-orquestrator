@@ -98,9 +98,27 @@ load_env_safe() {
 }
 load_env_safe
 
-# A chave do DNS challenge precisa existir antes do compose: ela vai no
-# environment da API e na URL do HTTPREQ_ENDPOINT do Traefik.
-if [[ -z "${DNS_CHALLENGE_API_KEY:-}" ]]; then
+# Tipo de validação ACME do Traefik (dns|http). Ausente/vazio = dns
+# (comportamento antigo). Se ausente no .env, acrescenta ao final sem
+# alterar nenhuma linha existente.
+ACME_CHALLENGE="${ACME_CHALLENGE:-dns}"
+case "$ACME_CHALLENGE" in
+  dns|http) ;;
+  *)
+    error "ACME_CHALLENGE inválido: '${ACME_CHALLENGE}' (use dns ou http)."
+    exit 1
+    ;;
+esac
+if ! grep -q '^ACME_CHALLENGE=' "$ENV_FILE" 2>/dev/null; then
+  printf '\nACME_CHALLENGE=%s\n' "$ACME_CHALLENGE" >> "$ENV_FILE"
+  chmod 600 "$ENV_FILE" 2>/dev/null || true
+  ok "ACME_CHALLENGE definido como ${ACME_CHALLENGE}."
+fi
+
+# A chave do DNS challenge só precisa existir no modo DNS-01: ela vai no
+# environment da API e na URL do HTTPREQ_ENDPOINT do Traefik. Em http, a
+# chave existente é preservada e nenhuma nova é gerada.
+if [[ "$ACME_CHALLENGE" == "dns" && -z "${DNS_CHALLENGE_API_KEY:-}" ]]; then
   if command -v openssl >/dev/null 2>&1; then
     DNS_CHALLENGE_API_KEY="$(openssl rand -hex 32)"
   else
